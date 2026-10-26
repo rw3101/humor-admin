@@ -23,7 +23,7 @@ function readPlace(formData: FormData, back: string) {
     return place
 }
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash'
 
 function readFile(formData: FormData, back: string): File {
     const file = formData.get('file')
@@ -104,7 +104,7 @@ export async function createMedia(formData: FormData) {
     })
 }
 
-const FALLBACK_MODELS = [GEMINI_MODEL, 'gemini-2.5-flash-lite']
+const FALLBACK_MODELS = [GEMINI_MODEL, 'gemini-3.5-flash-lite'].filter((m, i, a) => a.indexOf(m) === i)
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 

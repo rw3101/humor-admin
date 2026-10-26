@@ -5,6 +5,7 @@ const LINKS = [
   { href: '/users', label: 'Users' },
   { href: '/media', label: 'Media' },
   { href: '/votes', label: 'Votes' },
+  { href: '/data', label: 'Data' },
 ]
 
 export default function AdminHeader({ current, email }: { current: string; email?: string }) {
