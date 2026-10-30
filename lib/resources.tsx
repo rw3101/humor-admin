@@ -270,7 +270,7 @@ export const RESOURCES: Resource[] = [
         group: 'Content',
         title: 'Terms',
         singular: 'term',
-        description: 'A glossary of New York words and slang.',
+        description: 'Words the AI might not know, such as New York and campus slang, each with a definition and an example.',
         table: 'terms',
         pk: 'id',
         select: 'id, term, definition, example, created_at',
