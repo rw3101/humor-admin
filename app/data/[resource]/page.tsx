@@ -8,12 +8,23 @@ import { deleteRow } from '../actions'
 
 export const dynamic = 'force-dynamic'
 
+const PAGE_SIZE = 200
+
+// builds a /data/[resource] URL that keeps the filter and page together
+function qs(resourceKey: string, filterParam: string | undefined, filterValue: string | undefined, page: number) {
+    const p = new URLSearchParams()
+    if (filterParam && filterValue) p.set(filterParam, filterValue)
+    if (page > 1) p.set('page', String(page))
+    const s = p.toString()
+    return s ? `/data/${resourceKey}?${s}` : `/data/${resourceKey}`
+}
+
 export default async function ResourceListPage({
     params,
     searchParams,
 }: {
     params: { resource: string }
-    searchParams: { ok?: string; error?: string;[key: string]: string | undefined }
+    searchParams: { ok?: string; error?: string; page?: string;[key: string]: string | undefined }
 }) {
     const { supabase } = await requireAdmin()
     const r = getResource(params.resource)
@@ -21,14 +32,18 @@ export default async function ResourceListPage({
 
     const filterValue = r.filter ? searchParams[r.filter.param] : undefined
     const filterOn = !!r.filter && !!filterValue && /^\d+$/.test(filterValue)
+    const page = Math.max(1, parseInt(searchParams.page ?? '1', 10) || 1)
+    const from = (page - 1) * PAGE_SIZE
 
-    const base = supabase.from(r.table).select(r.select)
-    const { data, error } = await (filterOn ? base.eq(r.filter!.column, filterValue!) : base)
+    const base = supabase.from(r.table).select(r.select, { count: 'exact' })
+    const { data, error, count } = await (filterOn ? base.eq(r.filter!.column, filterValue!) : base)
         .order(r.orderBy, { ascending: r.ascending ?? false })
-        .limit(200)
+        .range(from, from + PAGE_SIZE - 1)
     const rows = (data ?? []) as unknown as any[]
     const hasActions = r.canEdit || r.canDelete || r.canView
     const readOnly = !r.canCreate && !r.canEdit && !r.canDelete
+    const total = count ?? 0
+    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
     return (
         <>
@@ -36,8 +51,7 @@ export default async function ResourceListPage({
                 <div>
                     <h1 className="text-3xl font-extrabold tracking-tight">{r.title}</h1>
                     <p className="text-slate-600">
-                        {r.description} · {rows.length}
-                        {rows.length === 200 ? '+' : ''} {rows.length === 1 ? 'row' : 'rows'}
+                        {r.description} · {total} {total === 1 ? 'row' : 'rows'} · page {page} of {totalPages}
                         {readOnly ? ' · read-only' : ''}
                     </p>
                 </div>
@@ -120,6 +134,28 @@ export default async function ResourceListPage({
                 </table>
                 {rows.length === 0 && !error && <p className="p-6 text-center text-slate-500">Nothing here yet.</p>}
             </div>
+
+            {totalPages > 1 && (
+                <div className="flex items-center justify-center gap-4 pt-2">
+                    <a
+                        href={qs(r.key, r.filter?.param, filterValue, page - 1)}
+                        aria-disabled={page <= 1}
+                        className={`rounded-full border border-slate-300 px-4 py-1.5 text-sm font-semibold ${page <= 1 ? 'pointer-events-none opacity-40' : 'hover:bg-slate-100'
+                            }`}
+                    >
+                        ← Prev
+                    </a>
+                    <span className="text-sm text-slate-600">Page {page} of {totalPages}</span>
+                    <a
+                        href={qs(r.key, r.filter?.param, filterValue, page + 1)}
+                        aria-disabled={page >= totalPages}
+                        className={`rounded-full border border-slate-300 px-4 py-1.5 text-sm font-semibold ${page >= totalPages ? 'pointer-events-none opacity-40' : 'hover:bg-slate-100'
+                            }`}
+                    >
+                        Next →
+                    </a>
+                </div>
+            )}
         </>
     )
 }

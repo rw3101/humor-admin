@@ -8,26 +8,58 @@ import { deleteImage } from './actions'
 
 export const dynamic = 'force-dynamic'
 
+const PAGE_SIZE = 15
+
+// builds a /media URL that keeps the search and page together
+function qs(o: { q?: string; page?: number }) {
+  const p = new URLSearchParams()
+  if (o.q) p.set('q', o.q)
+  if (o.page && o.page > 1) p.set('page', String(o.page))
+  const s = p.toString()
+  return s ? `/media?${s}` : '/media'
+}
+
 export default async function MediaPage({
   searchParams,
 }: {
-  searchParams: { ok?: string; error?: string }
+  searchParams: { q?: string; page?: string; ok?: string; error?: string }
 }) {
   const { supabase, user } = await requireAdmin()
+  const q = (searchParams.q ?? '').trim()
+  const page = Math.max(1, parseInt(searchParams.page ?? '1', 10) || 1)
+  const from = (page - 1) * PAGE_SIZE
 
-  const [{ data: images, error }, { data: people }] = await Promise.all([
-    supabase
-      .from('images')
-      .select('id, user_id, image_url, created_at, borough, neighborhood, challenge_week, captions(id, text, score, voice)')
-      .order('created_at', { ascending: false })
-      .limit(60),
-    supabase.rpc('admin_list_profiles', { p_search: null }),
-  ])
-
+  const { data: people } = await supabase.rpc('admin_list_profiles', { p_search: null })
   const names = new Map<string, string>(
     ((people ?? []) as any[]).map((p) => [p.id, [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email])
   )
+
+  let imagesQuery = supabase
+    .from('images')
+    .select('id, user_id, image_url, created_at, borough, neighborhood, challenge_week, captions(id, text, score, voice)', { count: 'exact' })
+
+  if (q) {
+    const [{ data: matchedPeople }, { data: matchedCaptions }] = await Promise.all([
+      supabase.rpc('admin_list_profiles', { p_search: q }),
+      supabase.from('captions').select('image_id').ilike('text', `%${q}%`),
+    ])
+    const userIds = ((matchedPeople ?? []) as any[]).map((p) => p.id)
+    const imageIds = Array.from(new Set(((matchedCaptions ?? []) as any[]).map((c) => c.image_id)))
+    const safeQ = q.replace(/[,()%]/g, '') // keep the ilike patterns below from breaking the .or() filter syntax
+
+    const conditions = [`neighborhood.ilike.%${safeQ}%`, `borough.ilike.%${safeQ}%`]
+    if (userIds.length) conditions.push(`user_id.in.(${userIds.join(',')})`)
+    if (imageIds.length) conditions.push(`id.in.(${imageIds.join(',')})`)
+    imagesQuery = imagesQuery.or(conditions.join(','))
+  }
+
+  const { data: images, error, count } = await imagesQuery
+    .order('created_at', { ascending: false })
+    .range(from, from + PAGE_SIZE - 1)
+
   const list = (images ?? []) as any[]
+  const total = count ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
     <div className="min-h-screen">
@@ -38,12 +70,31 @@ export default async function MediaPage({
           <div>
             <h1 className="text-3xl font-extrabold tracking-tight">Media</h1>
             <p className="text-slate-600">
-              {list.length} most recent {list.length === 1 ? 'photo' : 'photos'} with their AI captions
+              {total} {total === 1 ? 'photo' : 'photos'}
+              {q ? ` matching “${q}”` : ''} · page {page} of {totalPages}
             </p>
           </div>
-          <a href="/media/new" className="rounded-full bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
-            + New photo
-          </a>
+          <div className="flex items-center gap-2">
+            <form action="/media" method="get" className="flex items-center gap-2">
+              <input
+                name="q"
+                defaultValue={q}
+                placeholder="Search user, neighborhood, caption"
+                className="w-64 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-sm"
+              />
+              <button type="submit" className="rounded-full bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-500">
+                Search
+              </button>
+              {q && (
+                <a href="/media" className="text-sm underline">
+                  Clear
+                </a>
+              )}
+            </form>
+            <a href="/media/new" className="rounded-full bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
+              + New photo
+            </a>
+          </div>
         </div>
 
         <Notice ok={searchParams.ok} error={searchParams.error ?? error?.message} />
@@ -105,7 +156,31 @@ export default async function MediaPage({
             )
           })}
         </div>
-        {list.length === 0 && !error && <p className="text-center text-slate-500">No photos yet.</p>}
+        {list.length === 0 && !error && (
+          <p className="text-center text-slate-500">{q ? 'No photos match that search.' : 'No photos yet.'}</p>
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-center gap-4 pt-2">
+            <a
+              href={qs({ q, page: page - 1 })}
+              aria-disabled={page <= 1}
+              className={`rounded-full border border-slate-300 px-4 py-1.5 text-sm font-semibold ${page <= 1 ? 'pointer-events-none opacity-40' : 'hover:bg-slate-100'
+                }`}
+            >
+              ← Prev
+            </a>
+            <span className="text-sm text-slate-600">Page {page} of {totalPages}</span>
+            <a
+              href={qs({ q, page: page + 1 })}
+              aria-disabled={page >= totalPages}
+              className={`rounded-full border border-slate-300 px-4 py-1.5 text-sm font-semibold ${page >= totalPages ? 'pointer-events-none opacity-40' : 'hover:bg-slate-100'
+                }`}
+            >
+              Next →
+            </a>
+          </div>
+        )}
       </main>
     </div>
   )
